@@ -1,0 +1,6 @@
+Package: diagnostic-node-tool
+Version: 1.0.0
+Architecture: all
+Maintainer: DevOps Team <admin@example.com>
+Depends: openssh-client
+Description: CLI утилита для мгновенного подключения удаленных хостов к Grafana.
