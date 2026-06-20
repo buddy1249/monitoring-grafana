@@ -1,0 +1,30 @@
+#!/bin/bash
+set -e
+
+TARGET_DIR="/home/ubuntu/GRAFANA/monitoring"
+HISTORY_FILE="$TARGET_DIR/connected_hosts.txt"
+
+echo "==> [Pre-Rm] Удаление датчиков node-exporter на удаленных хостах..."
+if [ -f "$HISTORY_FILE" ]; then
+    # Построчно читаем лог-файл в формате пользователь:IP
+    while IFS=: read -r r_user r_ip || [ -n "$r_user" ]; do
+        # Проверяем, что переменные не пустые
+        if [ -n "$r_user" ] && [ -n "$r_ip" ]; then
+            echo "Зачистка удаленного хоста $r_ip под пользователем $r_user..."
+            # Подключаемся от имени текущего root (или используем su - ubuntu если ключи там)
+            # В данном случае выполняем от ubuntu, так как SSH-ключи обычно лежат в его домашней папке
+            su - ubuntu -c "ssh -o StrictHostKeyChecking=no -o ConnectTimeout=5 ${r_user}@${r_ip} 'docker rm -f node-exporter 2>/dev/null || true'"
+        fi
+    done < "$HISTORY_FILE"
+    echo "Все зарегистрированные удаленные датчики очищены."
+else
+    echo "История подключений пуста или не найдена. Пропускаем очистку удаленных хостов."
+fi
+
+echo "==> [Pre-Rm] Остановка и удаление локальных контейнеров Grafana и Prometheus..."
+if [ -d "$TARGET_DIR" ] && command -v docker &> /dev/null; then
+    su - ubuntu -c "cd $TARGET_DIR && docker compose down"
+    echo "Локальные контейнеры успешно остановлены."
+fi
+
+exit 0

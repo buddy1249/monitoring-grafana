@@ -1,6 +1,8 @@
-Package: diagnostic-node-tool
-Version: 1.0.0
+Package: diagnostic-tool
+Version: 1.1.0
 Architecture: all
-Maintainer: DevOps Team <admin@example.com>
-Depends: openssh-client
-Description: CLI утилита для мгновенного подключения удаленных хостов к Grafana.
+Maintainer: DevOps Team <devops@example.com>
+Depends: bash, docker-ce | docker.io, docker-compose-plugin | docker-compose, openssh-client, grep, sed
+Section: admin
+Priority: optional
+Description: Стек мониторинга Grafana/Prometheus и утилита управления датчиками diag-node.

@@ -3,6 +3,7 @@ set -e
 
 PROMETHEUS_CONFIG="/home/ubuntu/GRAFANA/monitoring/prometheus.yml"
 DOCKER_COMPOSE_DIR="/home/ubuntu/GRAFANA/monitoring"
+HISTORY_FILE="/home/ubuntu/GRAFANA/monitoring/connected_hosts.txt"
 
 show_help() {
     echo "Использование:"
@@ -27,18 +28,27 @@ if [ -z "$USER" ] || [ -z "$REMOTE_IP" ]; then
     show_help
 fi
 
+JOB_NAME="node_${REMOTE_IP//./_}"
+
 if [ "$DELETE_MODE" = true ]; then
     echo "==> [Зачистка] Отключение хоста ${REMOTE_IP}..."
     echo "Удаление контейнера node-exporter на удаленном хосте под пользователем ${USER}..."
     ssh -o StrictHostKeyChecking=no "${USER}@${REMOTE_IP}" "docker rm -f node-exporter 2>/dev/null || echo 'Контейнер уже удален.'"
 
     if [ -f "$PROMETHEUS_CONFIG" ]; then
-        if grep -q "${REMOTE_IP}" "$PROMETHEUS_CONFIG"; then
+        if grep -q "job_name: '${JOB_NAME}'" "$PROMETHEUS_CONFIG"; then
             echo "Удаление хоста из конфигурации Prometheus..."
-            sed -i "/- job_name: 'node_${REMOTE_IP//./_}'/,/targets:/ { /- job_name:/d; /static_configs:/d; /targets:/d; }" "$PROMETHEUS_CONFIG"
+            sed -i "/- job_name: '${JOB_NAME}'/,/targets:/ { /targets:/!d; }; /- job_name: '${JOB_NAME}'/,/targets:/ d" "$PROMETHEUS_CONFIG"
+            sed -i "/\[[[:space:]]*'${REMOTE_IP}:9100'[[:space:]]*\]/d" "$PROMETHEUS_CONFIG"
             sed -i '/^[[:space:]]*$/d' "$PROMETHEUS_CONFIG"
+            
             echo "Перезапуск Prometheus..."
             cd "$DOCKER_COMPOSE_DIR" && docker compose restart prometheus
+            
+            # Удаляем хост из истории, если он там был
+            if [ -f "$HISTORY_FILE" ]; then
+                sed -i "/^${USER}:${REMOTE_IP}$/d" "$HISTORY_FILE"
+            fi
             echo "🎉 Хост ${REMOTE_IP} успешно удален."
         else
             echo "Хост ${REMOTE_IP} не найден в конфигурации."
@@ -50,30 +60,37 @@ if [ "$DELETE_MODE" = true ]; then
 fi
 
 echo "==> [Диагностика] Подключение к хосту ${REMOTE_IP} под пользователем ${USER}..."
-ssh -tt -o StrictHostKeyChecking=no "${USER}@${REMOTE_IP}" << 'INNER_EOF'
+ssh -o StrictHostKeyChecking=no "${USER}@${REMOTE_IP}" << 'INNER_EOF'
     if [ "$(docker ps -q -f name=node-exporter)" ]; then
         echo "Датчик Node Exporter уже успешно запущен и работает."
     else
         echo "Проверка конфликтов: удаляем старый/остановленный контейнер, если он есть..."
         docker rm -f node-exporter 2>/dev/null || true
         echo "Запуск свежего датчика в Docker..."
-        docker run -d --name=node-exporter --net=host --pid=host -v "/:/host:ro,rslave" quay.io/prometheus/node-exporter --path.rootfs=/host
+        docker run -d --name=node-exporter --restart=unless-stopped --net=host --pid=host -v "/:/host:ro,rslave" quay.io/prometheus/node-exporter --path.rootfs=/host
     fi
-    exit
 INNER_EOF
 
 echo "==> [Диагностика] Регистрация хоста в Prometheus..."
 if [ -f "$PROMETHEUS_CONFIG" ]; then
-    if grep -q "${REMOTE_IP}" "$PROMETHEUS_CONFIG"; then
+    if grep -q "job_name: '${JOB_NAME}'" "$PROMETHEUS_CONFIG"; then
         echo "Этот хост уже присутствует в конфигурации."
     else
         cat << OUT_EOF >> "$PROMETHEUS_CONFIG"
 
-  - job_name: 'node_${REMOTE_IP//./_}'
+  - job_name: '${JOB_NAME}'
     static_configs:
       - targets: ['${REMOTE_IP}:9100']
 OUT_EOF
         echo "IP добавлен в prometheus.yml."
+        
+        # Записываем пару ПОЛЬЗОВАТЕЛЬ:IP в лог-файл истории (если её там ещё нет)
+        touch "$HISTORY_FILE"
+        if ! grep -q "^${USER}:${REMOTE_IP}$" "$HISTORY_FILE"; then
+            echo "${USER}:${REMOTE_IP}" >> "$HISTORY_FILE"
+            chown ubuntu:ubuntu "$HISTORY_FILE" # Сохраняем права для пользователя ubuntu
+        fi
+
         echo "Перезапуск Prometheus..."
         cd "$DOCKER_COMPOSE_DIR" && docker compose restart prometheus
     fi

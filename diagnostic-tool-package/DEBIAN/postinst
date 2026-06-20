@@ -1,0 +1,16 @@
+#!/bin/bash
+set -e
+
+TARGET_DIR="/home/ubuntu/GRAFANA/monitoring"
+
+echo "==> [Post-Inst] Смена владельца директории на пользователя ubuntu..."
+# Менеджер пакетов apt устанавливает всё под пользователем root.
+# Возвращаем права пользователю ubuntu, чтобы он мог управлять своими файлами.
+chown -R ubuntu:ubuntu /home/ubuntu/GRAFANA
+
+echo "==> [Post-Inst] Автоматический запуск контейнеров Grafana и Prometheus..."
+# Запускаем ваш docker-compose от имени пользователя ubuntu
+su - ubuntu -c "cd $TARGET_DIR && docker compose up -d"
+
+echo "🎉 Установка завершена! Контейнеры запущены, утилита diag-node готова к работе."
+exit 0
